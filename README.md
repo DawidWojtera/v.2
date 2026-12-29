@@ -7,19 +7,21 @@ W razie rozbieżności sprawdź oficjalny plan w Wirtualnej Uczelni.
 
 ## Jak korzystać
 
-1. Wybierz kierunek, rok, grupę dziekańską i językową.
-2. Przejdź do widoku dnia, zjazdów lub zajęć online.
+1. Kliknij nazwę kierunku. Wybierz tryb, poziom, kierunek, rocznik i grupy.
+2. Sprawdź widok dnia, zjazdów lub tygodni i zajęcia online.
 3. Zainstaluj aplikację z menu przeglądarki. Po pierwszym pobraniu plan jest dostępny również bez sieci.
 
-## Wydanie v2.0.0
+## Wydanie v2.1.1
 
 Nowy interfejs, dwa motywy, plan dnia, zajęcia KNO, zjazdy, kontakty, kalendarz ICS,
 drukowanie i udostępnianie linku do grupy. Wersja 2 działa niezależnie od poprzedniego adresu.
 
 Repozytorium zawiera wyłącznie publiczną aplikację, konfigurację grup i wyniki synchronizacji.
-Home Assistant odczytuje `kierunki.json` z gałęzi `main` co 10 minut.
+Home Assistant co 30 minut odczytuje `kierunki.json` z gałęzi `main` i pobiera bieżące plany z WU.
+Starsze grupy bez zajęć sprawdza partiami. Otwarta aplikacja sprawdza aktualizacje w GitHub Pages
+co 30 minut. Przycisk odświeżania pobiera ostatnio opublikowane dane.
 Publikuje zmienione dane w jednym commicie. Czas zmiany planu nie jest czasem ostatniej kontroli WU.
-Nie edytuj ręcznie plików w `data/`. Do pierwszej udanej synchronizacji widoczna jest oznaczona kopia z 23 grudnia 2026 r.
+Nie edytuj ręcznie plików w `data/`. Nowe nabory dodane przez uczelnię wymagają aktualizacji `kierunki.json`.
 
 Projekt na podstawie [plan-zajec](https://github.com/DawidWojtera/plan-zajec).
 Licencje zasobów znajdują się w [assets](./assets/).

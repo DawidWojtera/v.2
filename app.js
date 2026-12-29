@@ -1,6 +1,6 @@
 "use strict";
 const $=s=>document.querySelector(s);
-const REFRESH_MS=600000;
+const REFRESH_MS=1800000; // 30 minut pomiędzy automatycznymi kontrolami planu.
 const routeList=[['plan','CalendarDays','Mój plan'],['zjazdy','CalendarRange','Zjazdy'],['online','MonitorPlay','Online'],['kontakty','UsersRound','Kontakty']];
 const I=(name,size=18)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 function btn(action,icon,title,style='ico',text='',v=''){
@@ -36,20 +36,33 @@ const keyCache=id=>'apol-pages-v2-'+id;
 function navigation(){
   const target=location.hash.slice(1);
   tab=routeList.some(x=>x[0]===target)||target==='instalacja'?target:'plan';
-  $('#nav').innerHTML=routeList.map(([key,icon,label])=>`<a href="#${key}" ${key===tab?'aria-current="page"':''}>${I(icon,19)}${label}</a>`).join('');
+  $('#nav').innerHTML=routeList.map(([key,icon,label])=>`<a href="#${key}" ${key===tab?'aria-current="page"':''}>${I(icon,19)}${key==='zjazdy'&&weekly()?'Tygodnie':label}</a>`).join('');
 }
+const modeOf=p=>p.mode||'Niestacjonarne';
+const levelName=d=>({'1':'I stopień','2':'II stopień',inz:'I stopień inżynierski',podyplomowe:'Podyplomowe',erasmus:'Erasmus'})[d]||d;
+const groupName=g=>g==='Wszystkie'?'Wszystkie grupy':'Grupa '+g;
+const hasPlan=p=>p.available!==false;
+const sourceURL='https://wu.apol.edu.pl/wu/extPages/prezentacja_harmonogramu_zajec/index.html';
 function updateProfile(){
   if(!profile)return;
+  const details=[modeOf(profile),levelName(profile.degree),profile.year.split(' (')[0]].join(' · ');
+  const choice=hasPlan(profile)?groupName(sel.grupa)+(sel.jezyk?' · '+sel.jezyk:''):'Zmień rocznik';
+  const actions=hasPlan(profile)?btn('share','Share2','Udostępnij plan grupy','ico','') + btn('export','CalendarPlus','Eksportuj plan','btn outlined','Eksportuj'):'';
   $('#profile').innerHTML=`<button data-do="profile" class="user" aria-label="Wybierz kierunek i grupę">
-    <span><b>${esc(profile.name)}</b><span class="division"></span><span class="year">${profile.degree==='1'?'I':'II'} stopień · ${esc(profile.year.split(' (')[0])}</span></span>
-    <span class="group">Grupa ${esc(sel.grupa)}${sel.jezyk?' · '+esc(sel.jezyk):''}${I('ChevronDown',16)}</span></button>
-    <div class="tools">${btn('share','Share2','Udostępnij plan grupy','ico','') + btn('export','CalendarPlus','Eksportuj plan','btn outlined','Eksportuj')}</div>`;
+    <span><b>${esc(profile.name)}</b><span class="division"></span><span class="year">${esc(details)}</span></span>
+    <span class="group">${esc(choice)}${I('ChevronDown',16)}</span></button>
+    <div class="tools">${actions}</div>`;
 }
 function statusLine(){
   if(!profile){$('#status').textContent=loading?'Ładowanie profili…':'Brak danych.';return}
   const pretty=x=>x?new Date(x).toLocaleString('pl-PL',{timeZone:zone,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
   const date=lastDownload;
   $('#preview').hidden=loaded?.snapshot!==true;
+  if(!hasPlan(profile)){
+    $('#notice').innerHTML='';
+    $('#status').innerHTML=btn('refresh','RefreshCw','Odśwież katalog')+'<span>'+(netError?'Kopia katalogu na urządzeniu':loading?'Sprawdzanie katalogu…':'Katalog kierunków · '+pretty(date))+'</span>';
+    return;
+  }
   const notice=netError||!navigator.onLine?'Brak potwierdzenia z GitHub Pages.':'';
   $('#notice').innerHTML=notice&&loaded?`<div class="warning">${I('Info')}<span>${notice} Widzisz ostatnią dostępną wersję.</span>${btn('refresh','RefreshCw','Odśwież')}</div>`:'';
   $('#status').innerHTML=`${btn('refresh','RefreshCw','Pobierz najnowszy plan z serwera')}<span>${loaded?.snapshot?'Kopia początkowa':(netError?'Kopia na urządzeniu':'Sprawdzono stronę '+pretty(date))} · Zmiana planu ${pretty(loaded?.updatedAt)}</span>`;
@@ -65,13 +78,32 @@ function upcoming(){
 function choose(day,sticky=true){
   focusDay=day;month=isoMonth(day);stickyDate=sticky;
 }
+// W trybie stacjonarnym grupuj zajęcia według tygodni od poniedziałku.
+function weekly(){
+  return profile?.mode==='Stacjonarne';
+}
+function schoolWeeks(byDay){
+  const blocks=new Map();
+  for(const [d,entries] of byDay){
+    const monday=shift(d,-((atNoon(d).getUTCDay()+6)%7));
+    if(!blocks.has(monday))blocks.set(monday,{dates:[],items:[]});
+    const week=blocks.get(monday);
+    week.dates.push(d);week.items.push(...entries);
+  }
+  return [...blocks.values()];
+}
+const seminarRow=x=>/^seminarium/i.test(x.typ)||/^seminarium\b/i.test(x.przedmiot);
 function recalc(reset){
-  rows=selectClasses(loaded?.zajecia||[],sel);
+  const source=loaded?.zajecia||[];
+  const eligible=sel.seminar?source.filter(x=>!seminarRow(x)||x.grupa===sel.seminar):source;
+  rows=sel.grupa==='Wszystkie'
+    ?eligible.filter(x=>!sel.jezyk||!x.languages||x.languages.includes(sel.jezyk))
+    :selectClasses(eligible,sel);
   byDay=daysOf(rows);
-  trips=weekends(byDay);
+  trips=weekly()?schoolWeeks(byDay):weekends(byDay);
   if(reset||!stickyDate){
     const c=now(),next=rows.find(x=>x.data>c.day||x.data===c.day&&x.do>c.time);
-    choose(byDay.has(c.day)?c.day:(upcoming()?.dates[0]||next?.data||c.day),false);
+    choose(byDay.has(c.day)?c.day:((weekly()?next?.data:upcoming()?.dates[0])||next?.data||c.day),false);
   }
 }
 function banner(){
@@ -88,19 +120,21 @@ function banner(){
     action=btn('day','CalendarDays','Dzisiejszy plan','cta','Dzisiejszy plan',current.day);
   } else if(z) {
     const n=diffDays(z.dates[0],current.day);
-    label=n<=0?'Trwa zjazd':'Najbliższy zjazd';
-    tag=n>0?(n===1?'Jutro':'Za '+n+' dni'):'Dzisiaj';
+    label=weekly()?(n<=0?'Ten tydzień':'Najbliższy tydzień'):(n<=0?'Trwa zjazd':'Najbliższy zjazd');
+    tag=n>0?(n===1?'Jutro':'Za '+n+' dni'):(n===0?'Dzisiaj':'');
     title=rangeName(z.dates);
     const start=z.dates[0],end=z.dates.at(-1);
     meta=`${I('CalendarDays',17)} ${cap(weekday(start))}${start===end?'':' – '+weekday(end)}<i></i>${z.items.length} ${countName(z.items.length)}`;
-    action=btn('trip','ArrowRight','Zobacz plan zjazdu','cta','Zobacz plan zjazdu',start);
+    const show=weekly()?'Zobacz plan tygodnia':'Zobacz plan zjazdu';
+    action=btn('trip','ArrowRight',show,'cta',show,start);
   } else if(first) {
     label='Następne zajęcia';title=first.przedmiot;
     meta=dateName(first.data)+' · '+first.od+'–'+first.do;
     action=btn('day','CalendarDays','Pokaż dzień','cta','Pokaż dzień',first.data);
   } else {
-    label='Twój plan';title='Brak kolejnych zajęć';meta='Możesz przejrzeć zakończone zjazdy.';
-    action=btn('goTrips','ArrowRight','Zobacz zjazdy','cta','Zobacz zjazdy');
+    label='Twój plan';title='Brak kolejnych zajęć';meta='Możesz przejrzeć zakończone zajęcia.';
+    const show=weekly()?'Zobacz tygodnie':'Zobacz zjazdy';
+    action=btn('goTrips','ArrowRight',show,'cta',show);
   }
   return `<section class="banner"><div><div class="eyebrow"><span class="signal"></span>${label}${tag?'<b>'+tag+'</b>':''}</div>
     <h1 class="${title.length>24?'long':''}">${esc(title)}</h1><p>${meta}</p>${action}</div></section>`;
@@ -121,7 +155,7 @@ function cards(items){
       ${isLive?'<span class="liveTag">W trakcie</span>':''}</div>
       <h3>${esc(x.przedmiot)}</h3>
       <div class="details">${who?'<span>'+I('UserRound',15)+esc(who)+'</span>':''}<span>${I(online(x)?'Video':'MapPin',15)}${esc(place)}</span>${x.godziny?'<span>'+esc(x.godziny)+' godz. dyd.</span>':''}</div>
-      ${x.verify||/^seminarium/i.test(x.typ)?'<small>'+esc(x.grupa)+'</small>':''}
+      ${sel.grupa==='Wszystkie'||(!sel.jezyk&&x.languages)||x.verify||seminarRow(x)?'<small>'+esc(x.grupa)+'</small>':''}
       ${isLive?`<div class="progress" data-index="${rows.indexOf(x)}"><progress max="100"></progress><small></small></div>`:''}</div>
     </article>`;
   }).join('');
@@ -165,12 +199,12 @@ function groupsHtml(list){
 function tripView(){
   const today=now().day;
   const labels=[['Nadchodzące',false],['Zakończone',true]];
-  return `<div class="sectionTitle"><h1>Zjazdy</h1></div>${labels.map(([label,old])=>{
+  return `<div class="sectionTitle"><h1>${weekly()?'Tygodnie':'Zjazdy'}</h1></div>${labels.map(([label,old])=>{
    const data=trips.filter(z=>(z.dates.at(-1)<today)===old);
    if(!data.length)return '';
    if(old)data.reverse();
    return `<h3 class="groupTitle">${label}</h3><div class="tripGrid">${data.map(z=>`<button class="box trip" data-do="trip" data-value="${z.dates[0]}"><span class="tripicon">${I('CalendarRange',22)}</span><span><b>${rangeName(z.dates)} ${z.dates.at(-1).slice(0,4)}</b><small>${z.items.length} ${countName(z.items.length)} · ${z.items.filter(online).length} online</small></span>${I('ChevronRight')}</button>`).join('')}</div>`;
-  }).join('')||'<p class="empty">Brak zaplanowanych zjazdów.</p>'}`;
+  }).join('')||'<p class="empty">Brak zajęć w tym widoku.</p>'}`;
 }
 function contactList(){
   const people=new Map();
@@ -204,7 +238,7 @@ function auxiliary(){
 function showTrip(first){
   const z=trips.find(x=>x.dates[0]===first);
   if(!z)return;
-  modal('Zjazd · '+rangeName(z.dates),z.dates.map(day=>`<div class="split heading"><h2>${cap(weekday(day))}, ${dateName(day)}</h2>${btn('day','ArrowRight','Przejdź do dnia','ico thin','',day)}</div>${cards(byDay.get(day))}`).join('')+btn('print','Printer','Drukuj zjazd','btn outlined','Drukuj zjazd'));
+  modal((weekly()?'Tydzień · ':'Zjazd · ')+rangeName(z.dates),z.dates.map(day=>`<div class="split heading"><h2>${cap(weekday(day))}, ${dateName(day)}</h2>${btn('day','ArrowRight','Przejdź do dnia','ico thin','',day)}</div>${cards(byDay.get(day))}`).join('')+btn('print','Printer','Drukuj plan','btn outlined','Drukuj plan'));
   tick();
 }
 
@@ -251,45 +285,88 @@ async function install(){
 }
 const opts=(list,selected)=>list.map(([val,label])=>`<option value="${esc(val)}" ${selected===val?'selected':''}>${esc(label)}</option>`).join('');
 const unique=a=>[...new Set(a)];
+// Pozycje bez zajęć są dostępne, ale nie zasłaniają planów z terminami.
+function sortedOptions(list,selected){
+  const active=list.filter(x=>x[2]),other=list.filter(x=>!x[2]);
+  if(!other.length)return opts(active,selected);
+  const group=(title,rows)=>rows.length?`<optgroup label="${title}">${opts(rows,selected)}</optgroup>`:'';
+  return group('Z planem',active)+group('Bez zajęć w tym okresie',other);
+}
 function profileModal(){
-  const degrees=unique(profiles.map(x=>x.degree)).sort().map(v=>[v,v==='1'?'I stopień':'II stopień']);
-  modal('Twój plan',`<form id="selection"><label>Stopień studiów<select id="level">${opts(degrees,profile.degree)}</select></label>
-    <label>Kierunek<select id="course"></select></label><label>Rok studiów<select id="year"></select></label>
-    <label>Grupa dziekańska<select id="group"></select></label><label>Grupa językowa<select id="language"></select></label><small id="teacher"></small>
-    <label id="semLabel" hidden>Seminarium<select id="sem"></select></label><button class="btn primary">Pokaż plan</button></form>`);
+  const modes=unique(profiles.map(modeOf)).sort((a,b)=>a.localeCompare(b,'pl'));
+  modal('Twój plan',`<form id="selection">
+    <div class="studyType"><label>Tryb studiów<select id="studyMode">${opts(modes.map(m=>[m,m]),modeOf(profile))}</select></label>
+    <label>Poziom studiów<select id="level"></select></label></div>
+    <label>Kierunek<select id="course"></select></label>
+    <small id="courseName"></small>
+    <label>Rok studiów / rocznik<select id="year"></select></label>
+    <small id="faculty"></small>
+    <div id="noDates" hidden role="status">Ten rocznik nie ma zajęć w pobranym okresie. Możesz wybrać inny rocznik lub sprawdzić terminy w WU.</div>
+    <div id="subgroups">
+      <label>Grupa dziekańska<select id="group"></select></label>
+      <label>Grupa językowa<select id="language"></select></label><small id="teacher"></small>
+      <label id="semLabel" hidden>Seminarium<select id="sem"></select></label><small id="semText"></small>
+    </div><button class="btn primary" id="showPlan">Pokaż plan</button></form>`);
+  const chosen=()=>profiles.find(q=>q.id===$('#year').value);
+  const byMode=()=>profiles.filter(x=>modeOf(x)===$('#studyMode').value);
+  const byLevel=()=>byMode().filter(x=>x.degree===$('#level').value);
   function groups(){
-    const p=profiles.find(q=>q.id===$('#year').value);
-    $('#group').innerHTML=opts(p.groups.map(g=>[g,'Grupa '+g]),sel.grupa);
-    const seminars=p===profile?unique((loaded?.zajecia||[]).filter(r=>/^seminarium/i.test(r.typ)).map(x=>x.grupa)):[];
+    const p=chosen();
+    $('#courseName').textContent=p.name.length>(matchMedia('(max-width: 380px)').matches?23:34)?p.name:'';
+    $('#faculty').textContent=p.faculty||'';
+    $('#noDates').hidden=hasPlan(p);
+    $('#subgroups').hidden=!hasPlan(p);
+    $('#showPlan').textContent=hasPlan(p)?'Pokaż plan':'Sprawdź rocznik';
+    $('#group').innerHTML=opts(p.groups.map(g=>[g,groupName(g)]),p===profile?sel.grupa:'');
+    const seminars=p.seminars||((p===profile)?unique((loaded?.zajecia||[]).filter(seminarRow).map(x=>x.grupa)):[]);
     $('#semLabel').hidden=!seminars.length;
-    $('#sem').innerHTML=opts([['','Wszystkie seminaria'],...seminars.map(t=>[t,t])],sel.seminar);
+    $('#sem').innerHTML=opts([['','Wszystkie seminaria'],...seminars.map(t=>[t,t])],p===profile?sel.seminar:'');
+    const displaySem=()=>$('#semText').textContent=$('#sem').value;
+    $('#sem').onchange=displaySem;displaySem();
     language();
   }
   function language(){
-    const p=profiles.find(q=>q.id===$('#year').value),division=$('#group').value[0];
+    const p=chosen(),division=$('#group').value[0];
     const langs=p.languages.filter(x=>!x.includes('(gr.')||x.includes('(gr. '+division+')'));
     $('#language').disabled=!langs.length;
-    $('#language').innerHTML=opts(langs.length?[...langs.map(l=>[l,l]),['','Wszystkie lektoraty']]:[['','Brak lektoratów']],sel.jezyk);
-    const showTeacher=()=>$('#teacher').textContent=p.teachers?.[$('#language').value]||'';
+    $('#language').innerHTML=opts(langs.length?[['','Wszystkie lektoraty'],...langs.map(l=>[l,l])]:[['','Brak lektoratów']],p===profile?sel.jezyk:'');
+    const showTeacher=()=>$('#teacher').textContent=p.teachers?.[$('#language').value]||$('#language').value||'';
     $('#language').onchange=showTeacher;showTeacher();
   }
   function years(){
-    const q=profiles.filter(x=>x.degree===$('#level').value&&x.name===$('#course').value);
-    $('#year').innerHTML=opts(q.map(x=>[x.id,x.year]),sel.profileId);groups();
+    const q=byLevel().filter(x=>x.name===$('#course').value).sort((a,b)=>(b.yearStart||0)-(a.yearStart||0));
+    const label=p=>{
+      if(!q.some(x=>x.id!==p.id&&x.year===p.year))return p.year;
+      const abbr=p.faculty.split(' ').filter(x=>x!=='i').map(x=>x[0]).join('');
+      return p.year+' · '+abbr;
+    };
+    $('#year').innerHTML=sortedOptions(q.map(x=>[x.id,label(x),hasPlan(x)]),sel.profileId);
+    groups();
   }
   function courses(){
-    const q=profiles.filter(x=>x.degree===$('#level').value);
-    $('#course').innerHTML=opts(unique(q.map(x=>x.name)).map(n=>[n,n]),profile.name);years();
+    const q=byLevel();
+    const names=unique(q.map(x=>x.name)).sort((a,b)=>a.localeCompare(b,'pl'));
+    const previous=$('#course').value||profile.name;
+    const usePrevious=q.some(x=>x.name===previous&&hasPlan(x))||!q.some(hasPlan)||q.includes(profile);
+    $('#course').innerHTML=sortedOptions(names.map(n=>[n,n,q.some(x=>x.name===n&&hasPlan(x))]),usePrevious?previous:'');
+    years();
   }
-  courses();
-  $('#level').onchange=courses;$('#course').onchange=years;$('#year').onchange=groups;$('#group').onchange=language;
+  function levels(){
+    const q=byMode();
+    const list=['1','2','inz','podyplomowe','erasmus'].filter(v=>q.some(x=>x.degree===v));
+    $('#level').innerHTML=sortedOptions(list.map(v=>[v,levelName(v),q.some(x=>x.degree===v&&hasPlan(x))]),$('#level').value||profile.degree);
+    courses();
+  }
+  levels();
+  $('#studyMode').onchange=levels;$('#level').onchange=courses;$('#course').onchange=years;$('#year').onchange=groups;$('#group').onchange=language;
   $('#selection').onsubmit=e=>{
     e.preventDefault();
+    if(!chosen()){closeModal();profileModal();return}
     const next={profileId:$('#year').value,grupa:$('#group').value,jezyk:$('#language').value,seminar:$('#sem').value};
     closeModal();query='';stickyDate=false;
     if(location.protocol!=='file:')history.replaceState(null,'',location.pathname+'#plan');
     else location.hash='plan';
-    navigation();switchProfile(next);
+    switchProfile(next);
   };
 }
 function share(){
@@ -311,6 +388,14 @@ function render(){
   if(waiting&&!profile){
     main.innerHTML='<section class="banner"><div><div class="eyebrow">Plan APol</div><h1>Czekamy na pierwszy plan</h1><p>Strona działa. Zajęcia pojawią się po synchronizacji z uczelnią.</p></div></section><div class="box">'+btn('refresh','RefreshCw','Odśwież','btn primary','Odśwież')+'</div>';
     $('#status').textContent='Oczekiwanie na dane';return
+  }
+  if(profile&&!hasPlan(profile)){
+    main.innerHTML=`<section class="box empty noPlan"><h2>Brak zajęć w pobranym okresie</h2>
+      <p>${esc(profile.name)} · ${esc(profile.year)}<br>${esc(profile.faculty||'')}</p>
+      <p>Aplikacja pobiera plan od 14 dni wstecz do 210 dni naprzód. Inne daty możesz sprawdzić w Wirtualnej Uczelni.</p>
+      <a class="link" href="${sourceURL}" target="_blank" rel="noopener">Otwórz harmonogram APol ↗</a>
+      ${btn('profile','CalendarDays','Zmień rocznik','btn primary','Wybierz inny rocznik')}</section>`;
+    return;
   }
   if(!profile||!loaded){
     main.innerHTML=loading?'<div class="empty">Wczytywanie planu…</div>':`<div class="box empty"><h2>Plan jest teraz niedostępny</h2><p>Sprawdź połączenie lub wybierz inny rocznik.</p>${btn('refresh','RefreshCw','Spróbuj ponownie','btn primary','Spróbuj ponownie')}</div>`;
@@ -400,6 +485,7 @@ async function json(url,manual=false){
   const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),12000);
   try{
     const path=new URL('./'+url,location.href);
+    if(url.startsWith('data/'))path.searchParams.set('ui','211');
     if(url.startsWith('data/'))path.searchParams.set('v',String(manual?Date.now():Math.floor(Date.now()/REFRESH_MS)));
     const r=await fetch(path,{signal:ctrl.signal,cache:'no-cache'});
     if(!r.ok)throw Error('HTTP '+r.status);
@@ -409,11 +495,17 @@ async function json(url,manual=false){
 function switchProfile(next){
   sel=normalizeSelection(next,profiles);
   profile=profiles.find(p=>p.id===sel.profileId);
+  navigation();
   store.set('apol_v2_sel',sel);
-  loaded=store.get(keyCache(sel.profileId));
+  loaded=hasPlan(profile)?store.get(keyCache(sel.profileId)):null;
   if(!Array.isArray(loaded?.zajecia))loaded=null;
   lastSync=null;lastDownload=null;loading=true;netError=false;
   recalc(true);render();reload(false);
+}
+function stateMismatch(report){
+  const active=new Set(profiles.filter(hasPlan).map(p=>p.id));
+  const live=Object.keys(report.profiles||{}).filter(k=>report.profiles[k].count);
+  return live.length!==active.size||live.some(id=>!active.has(id));
 }
 let lastAttempt=0;
 async function reload(manual=false){
@@ -422,17 +514,25 @@ async function reload(manual=false){
   lastAttempt=Date.now();
   try{
     const report=await json('data/status.json',manual).catch(()=>null);
-    if(report?.catalog&&catalog!==null&&catalog!==report.catalog){
-      const updatedList=await json('data/profiles.json',manual);
+    if(serial!==fetchSerial)return;
+    if(report?.catalog&&((catalog!==null&&catalog!==report.catalog)||manual||(catalog===null&&stateMismatch(report)))){
+      const updatedList=await json('data/profiles.json',true);
       if(serial!==fetchSerial)return;
-      if(Array.isArray(updatedList)&&updatedList.length){
+      if(Array.isArray(updatedList)&&updatedList.length&&JSON.stringify(profiles)!==JSON.stringify(updatedList)){
         profiles=updatedList;catalog=report.catalog;store.set('apol_v2_profiles',profiles);
         switchProfile(sel);return;
       }
     }
-    if(report?.catalog)catalog=report.catalog;else if(report?.ready===false)catalog='initial';
+    if(report?.catalog)catalog=stateMismatch(report)?'pending':report.catalog;else if(report?.ready===false)catalog='initial';
     if(serial!==fetchSerial)return;
     const state=report?.profiles?.[pid];
+    if(!hasPlan(profile)){
+      loading=false;netError=!report||!navigator.onLine;
+      if(!netError)lastDownload=new Date().toISOString();
+      statusLine();
+      if(manual)toast(netError?'Nie udało się potwierdzić katalogu.':'W katalogu nadal brak zajęć dla tego rocznika.');
+      return;
+    }
     let update=manual||!loaded||!state?.updatedAt||state.updatedAt!==loaded.updatedAt||!!state.snapshot!==!!loaded.snapshot;
     const fresh=update?await json('data/'+pid+'.json',manual):loaded;
     if(serial!==fetchSerial)return;

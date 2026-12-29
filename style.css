@@ -206,3 +206,23 @@ dialog .btn,.installPage .primary{width:100%;margin-top:14px;min-height:45px}
   body.printTrip>main{display:none}body.printTrip dialog[open]{position:static;width:100%;max-height:none;overflow:visible;border:none;padding:0}
   body:has(dialog[open]){overflow:visible}dialog::backdrop{background:transparent}
 }
+
+/* Wybór planu WU. Zachowaj czytelne długie nazwy kierunków i grup. */
+.user>span:first-child{min-width:0;max-width:100%;flex-wrap:wrap;row-gap:5px}
+.user b,.user .group,.user .year,.cardBody small,.noPlan,#selection small{overflow-wrap:anywhere;white-space:normal;max-width:100%}
+.user .group{min-width:0}
+#profile .tools{flex-shrink:0}
+#selection .studyType{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#selection .studyType label{margin:0;min-width:0}
+#selection select{min-width:0;max-width:100%;text-overflow:ellipsis}
+#selection small:not(:empty){display:block;font-size:12px;line-height:1.55;color:var(--muted);margin:-4px 0 12px}
+#selection #noDates{padding:10px 12px;font-size:14px;background:var(--soft);color:var(--green);border-radius:11px}
+.noPlan p{max-width:520px;margin:12px auto}
+.noPlan .link{display:inline-block;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:500px){
+  #selection .studyType{grid-template-columns:1fr;gap:10px}
+  .user>span:first-child{row-gap:4px}
+  .user .year{width:100%}
+}
+
+.eyebrow b{white-space:nowrap}

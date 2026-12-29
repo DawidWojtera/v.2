@@ -285,15 +285,14 @@ async function install(){
 }
 const opts=(list,selected)=>list.map(([val,label])=>`<option value="${esc(val)}" ${selected===val?'selected':''}>${esc(label)}</option>`).join('');
 const unique=a=>[...new Set(a)];
-// Pozycje bez zajęć są dostępne, ale nie zasłaniają planów z terminami.
+// Pozycje bez zajęć są ukryte (z fallbackiem, gdyby w danej kategorii nie było żadnej aktywnej).
 function sortedOptions(list,selected){
   const active=list.filter(x=>x[2]),other=list.filter(x=>!x[2]);
-  if(!other.length)return opts(active,selected);
-  const group=(title,rows)=>rows.length?`<optgroup label="${title}">${opts(rows,selected)}</optgroup>`:'';
-  return group('Z planem',active)+group('Bez zajęć w tym okresie',other);
+  return opts(active.length?active:other,selected);
 }
 function profileModal(){
-  const modes=unique(profiles.map(modeOf)).sort((a,b)=>a.localeCompare(b,'pl'));
+const activeModes=unique(profiles.filter(hasPlan).map(modeOf));
+const modes=(activeModes.length?activeModes:unique(profiles.map(modeOf))).sort((a,b)=>a.localeCompare(b,'pl'));
   modal('Twój plan',`<form id="selection">
     <div class="studyType"><label>Tryb studiów<select id="studyMode">${opts(modes.map(m=>[m,m]),modeOf(profile))}</select></label>
     <label>Poziom studiów<select id="level"></select></label></div>
@@ -392,7 +391,7 @@ function render(){
   if(profile&&!hasPlan(profile)){
     main.innerHTML=`<section class="box empty noPlan"><h2>Brak zajęć w pobranym okresie</h2>
       <p>${esc(profile.name)} · ${esc(profile.year)}<br>${esc(profile.faculty||'')}</p>
-      <p>Aplikacja pobiera plan od 14 dni wstecz do 210 dni naprzód. Inne daty możesz sprawdzić w Wirtualnej Uczelni.</p>
+      <p>od początku bieżącego semestru do 210 dni naprzód. Inne daty możesz sprawdzić w Wirtualnej Uczelni.</p>
       <a class="link" href="${sourceURL}" target="_blank" rel="noopener">Otwórz harmonogram APol ↗</a>
       ${btn('profile','CalendarDays','Zmień rocznik','btn primary','Wybierz inny rocznik')}</section>`;
     return;

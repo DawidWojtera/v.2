@@ -43,8 +43,8 @@ nav a[aria-current]:after{content:"";position:absolute;inset:auto 0 0;height:3px
 .user:hover .group{box-shadow:0 0 0 1px var(--green)}
 .banner{display:flex;align-items:center;min-height:244px;border-radius:23px;overflow:hidden;padding:32px 38px;position:relative;isolation:isolate;color:#fff;background:var(--banner-bg,#003632)}
 .banner:before,.banner:after{content:"";position:absolute;inset:0;z-index:-1}
-.banner:before{background:url(assets/jezioro.webp) right 48% / 87% auto no-repeat}
-.banner:after{background:linear-gradient(90deg,var(--banner-1,#003631) 8%,var(--banner-2,rgba(0,51,48,.85)) 24%,var(--banner-3,rgba(0,51,48,.58)) 39%,transparent 65%)}
+.banner:before{background:url(assets/jezioro.webp) right 38% / cover no-repeat;filter:brightness(.76) contrast(1.08) saturate(.88)}
+.banner:after{background:linear-gradient(90deg,var(--banner-1,#003631) 0%,var(--banner-1,#003631) 24%,var(--banner-2,rgba(0,51,48,.86)) 44%,var(--banner-3,rgba(0,51,48,.48)) 68%,rgba(0,0,0,.18) 100%),linear-gradient(180deg,rgba(0,0,0,.18) 0%,transparent 35%,rgba(0,0,0,.35) 100%)}
 .banner>div{max-width:55%}
 .eyebrow{gap:9px;color:var(--banner-eyebrow,#dcf6ec);font-size:12px;line-height:1.5;font-weight:700;text-transform:uppercase;letter-spacing:1.6px}
 .eyebrow b{font-size:12px;letter-spacing:0;text-transform:none;padding:4px 10px;border-radius:30px;background:#ffffff21;color:white;margin-left:4px}
@@ -70,15 +70,15 @@ h3{font-size:17px;line-height:1.4;letter-spacing:-.42px}
 .box,.lesson{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 3px #072f211f}
 .box{padding:21px}
 .lesson{display:flex;align-items:stretch;padding:19px 21px 19px 0;margin-bottom:12px;border-radius:16px;box-shadow:0 2px 3px #19332c05;--chip:var(--soft);--accent:var(--green);--bar:var(--bar-main,#2aaa86)}
-.lesson.remote{--accent:var(--violet);--chip:var(--lavender);--bar:#9574e3}
-.lesson.lecture{--accent:var(--blue);--chip:var(--ice);--bar:#679ee3}
-.lesson.lang{--accent:var(--amber);--chip:var(--gold);--bar:#e3a23b}
+.lesson.remote{--accent:var(--violet);--chip:var(--lavender);--bar:var(--bar-remote,#9574e3)}
+.lesson.lecture{--accent:var(--blue);--chip:var(--ice);--bar:var(--bar-lecture,#679ee3)}
+.lesson.lang{--accent:var(--amber);--chip:var(--gold);--bar:var(--bar-lang,#e3a23b)}
 .time{width:96px;flex:none;text-align:center;padding-top:1px;font-variant-numeric:tabular-nums}
 .time b{font-size:18px;line-height:1.4;letter-spacing:-.55px}
 small,.time small{font-size:13px;color:var(--muted);font-weight:400}
 .time small{display:block;margin-top:3px;font-size:14px}
 .cardBody{padding-left:20px;position:relative;min-width:0;flex:1}
-.cardBody:before{content:"";position:absolute;inset:0 auto 0 0;border-radius:5px;width:4px;background:var(--bar)}
+.cardBody:before{content:"";position:absolute;inset:0 auto 0 0;border-radius:5px;width:5px;background:var(--bar)}
 .labels,.details{flex-wrap:wrap;gap:7px}
 .type,.sub,.liveTag{display:inline-block;font-size:11.5px;line-height:1.45;letter-spacing:.04px;background:var(--chip);color:var(--accent);border-radius:6px;padding:3px 9px;font-weight:700}
 .sub,.warning{background:var(--gold);color:var(--amber)}
@@ -274,3 +274,23 @@ textarea:focus{outline:none;border-color:var(--green)}
 .diffItem s{color:var(--muted)}
 .feedbackBtn{font-size:13px;font-weight:700;white-space:nowrap}
 .feedbackBtn:hover{text-decoration:underline;text-underline-offset:3px}
+
+/* Wyraźne rozdzielenie kolorów (Wykład / Ćwiczenia / Online / Lektorat) w stylu v1 */
+.lesson.lecture{border-color:color-mix(in srgb,var(--bar-lecture,#3b82f6) 28%,var(--line))}
+.lesson.remote{border-color:color-mix(in srgb,var(--bar-remote,#9574e3) 28%,var(--line))}
+.lesson.lang{border-color:color-mix(in srgb,var(--bar-lang,#e3a23b) 28%,var(--line))}
+
+:root{--blue:#1d4ed8;--ice:#dbeafe;--bar-lecture:#3b82f6;--violet:#7c3aed;--lavender:#ede9fe;--bar-remote:#8b5cf6;--amber:#b45309;--gold:#fef3c7;--bar-lang:#f59e0b}
+:root[data-mode=dark]{--blue:#60a5fa;--ice:#172e54;--bar-lecture:#3b82f6;--violet:#c4b5fd;--lavender:#342357;--bar-remote:#a78bfa;--amber:#fcd34d;--gold:#473210;--bar-lang:#f59e0b}
+
+/* W motywie Niebieskim: Ćwiczenia = niebieskie, Wykład = wyraźna szmaragdowa zieleń */
+:root[data-accent=blue]{--blue:#047857;--ice:#d1fae5;--bar-lecture:#10b981}
+:root[data-mode=dark][data-accent=blue]{--blue:#34d399;--ice:#0f3b2e;--bar-lecture:#10b981}
+
+/* W motywie Fioletowym: Online = wyrazisty róż/magenta */
+:root[data-accent=violet]{--violet:#be185d;--lavender:#fce7f3;--bar-remote:#ec4899}
+:root[data-mode=dark][data-accent=violet]{--violet:#f472b6;--lavender:#4c1534;--bar-remote:#ec4899}
+
+/* W motywie Bursztynowym: Lektorat = wyraźna szmaragdowa zieleń */
+:root[data-accent=amber]{--amber:#047857;--gold:#d1fae5;--bar-lang:#10b981}
+:root[data-mode=dark][data-accent=amber]{--amber:#34d399;--gold:#0f3b2e;--bar-lang:#10b981}

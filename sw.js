@@ -1,7 +1,7 @@
 'use strict';
 // Zmiana numeru po zmianie plików strony. Dane mają osobną pamięć.
 const prefix='apol-v2:'+self.registration.scope+':';
-const CACHE_NAME = prefix+'ui-2.2.3-baner-i-kolory';
+const CACHE_NAME = prefix+'ui-2.2.5-baner-szeroki';
 const DATA = prefix+'plans';
 const CORE = ['./index.html','./style.css','./icons.js','./core.js','./app.js','./manifest.json',
   './icon-192.png','./icon-512.png','./assets/400.woff','./assets/700.woff','./assets/jezioro.webp','./wykladowcy.json'];

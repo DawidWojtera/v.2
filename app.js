@@ -1,4 +1,6 @@
 "use strict";
+const APP_VERSION='2.2.0';
+const WEB3FORMS_KEY='840c15eb-4705-45ca-826b-b9ac2cdbb346'; // Pobierz darmowy klucz na https://web3forms.com
 const $=s=>document.querySelector(s);
 const REFRESH_MS=1800000; // 30 minut pomiędzy automatycznymi kontrolami planu.
 const routeList=[['plan','CalendarDays','Mój plan'],['zjazdy','CalendarRange','Zjazdy'],['online','MonitorPlay','Online'],['kontakty','UsersRound','Kontakty']];
@@ -6,14 +8,275 @@ const I=(name,size=18)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 2
 function btn(action,icon,title,style='ico',text='',v=''){
   return `<button type="button" class="${style}" data-do="${action}" data-value="${esc(v)}" aria-label="${esc(title)}" title="${esc(title)}">${icon?I(icon):''}${text?'<span>'+esc(text)+'</span>':''}</button>`;
 }
-const storagePrefix='apol2:'+new URL('./',location.href).pathname+':';
-const store={get(key){try{return JSON.parse(localStorage.getItem(storagePrefix+key))}catch{return null}},
- set(key,v){try{localStorage.setItem(storagePrefix+key,JSON.stringify(v))}catch{}}};
+const basePath=new URL('./',location.href).pathname;
+const storagePrefix='apol2:'+basePath+':';
+const PREF_KEYS=new Set(['apol_v2_sel','apol_v2_dark','apol_v2_accent']);
+const PREF_COOKIE='apol_v2_prefs';
+const PREF_CACHE=storagePrefix+'prefs';
+const PREF_URL=new URL('./__apol_v2_prefs__.json',location.href).href;
+const memPrefs={};
+function readCookiePrefs(){
+  try{
+    const m=document.cookie.match(/(?:^|; )apol_v2_prefs=([^;]*)/);
+    return m?JSON.parse(decodeURIComponent(m[1])):{};
+  }catch{return {}}
+}
+function writeCookiePrefs(all){
+  try{
+    document.cookie=PREF_COOKIE+'='+encodeURIComponent(JSON.stringify(all))+'; path='+basePath+'; max-age=31536000; SameSite=Lax';
+  }catch{}
+}
+function writeCachePrefs(all){
+  try{
+    if('caches' in window)caches.open(PREF_CACHE).then(c=>c.put(PREF_URL,new Response(JSON.stringify(all),{headers:{'Content-Type':'application/json'}}))).catch(()=>{});
+  }catch{}
+}
+async function restorePrefsFromCache(){
+  try{
+    if(!('caches' in window))return false;
+    const c=await caches.open(PREF_CACHE);
+    const r=await c.match(PREF_URL);
+    if(!r)return false;
+    const all=await r.json();
+    if(!all||typeof all!=='object')return false;
+    let restored=false;
+    for(const k of PREF_KEYS){
+      if(all[k]!==undefined&&store.get(k)===null){
+        memPrefs[k]=all[k];
+        try{localStorage.setItem(storagePrefix+k,JSON.stringify(all[k]))}catch{}
+        restored=true;
+      }
+    }
+    if(restored)writeCookiePrefs({...readCookiePrefs(),...all});
+    return restored;
+  }catch{return false}
+}
+function evictScheduleCache(keepKey=''){
+  try{
+    for(let i=localStorage.length-1;i>=0;i--){
+      const k=localStorage.key(i);
+      if(k&&k.startsWith(storagePrefix+'apol-pages-v2-')&&k!==keepKey)localStorage.removeItem(k);
+    }
+  }catch{}
+}
+const store={
+  get(key){
+    try{
+      const raw=localStorage.getItem(storagePrefix+key);
+      if(raw!==null)return JSON.parse(raw);
+    }catch{}
+    if(PREF_KEYS.has(key)){
+      const cp=readCookiePrefs();
+      if(cp[key]!==undefined)return cp[key];
+      if(memPrefs[key]!==undefined)return memPrefs[key];
+    }
+    return null;
+  },
+  set(key,v){
+    const full=storagePrefix+key;
+    if(key.startsWith('apol-pages-v2-'))evictScheduleCache(full);
+    try{
+      localStorage.setItem(full,JSON.stringify(v));
+    }catch{
+      if(PREF_KEYS.has(key)){
+        evictScheduleCache();
+        try{localStorage.removeItem(storagePrefix+'apol_v2_profiles')}catch{}
+        try{localStorage.setItem(full,JSON.stringify(v))}catch{}
+      }
+    }
+    if(PREF_KEYS.has(key)){
+      memPrefs[key]=v;
+      const all={...memPrefs,...readCookiePrefs()};
+      for(const k of PREF_KEYS){
+        try{
+          const raw=localStorage.getItem(storagePrefix+k);
+          if(raw!==null)all[k]=JSON.parse(raw);
+        }catch{}
+      }
+      all[key]=v;
+      writeCookiePrefs(all);
+      writeCachePrefs(all);
+    }
+  }
+};
+const NOTES_KEY='apol_v2_notes';
+const NOTES_URL=new URL('./__apol_v2_notes__.json',location.href).href;
+let notesMap={};
+function loadNotesSync(){
+  try{
+    const raw=localStorage.getItem(storagePrefix+NOTES_KEY);
+    if(raw){const parsed=JSON.parse(raw);if(parsed&&typeof parsed==='object')notesMap=parsed;}
+  }catch{}
+}
+function saveNotes(){
+  try{localStorage.setItem(storagePrefix+NOTES_KEY,JSON.stringify(notesMap))}catch{}
+  try{
+    if('caches' in window)caches.open(PREF_CACHE).then(c=>c.put(NOTES_URL,new Response(JSON.stringify(notesMap),{headers:{'Content-Type':'application/json'}}))).catch(()=>{});
+  }catch{}
+}
+async function restoreNotesFromCache(){
+  try{
+    if(Object.keys(notesMap).length||!('caches' in window))return;
+    const c=await caches.open(PREF_CACHE);
+    const r=await c.match(NOTES_URL);
+    if(!r)return;
+    const data=await r.json();
+    if(data&&typeof data==='object'&&Object.keys(data).length){
+      notesMap=data;
+      try{localStorage.setItem(storagePrefix+NOTES_KEY,JSON.stringify(notesMap))}catch{}
+    }
+  }catch{}
+}
+const noteKey=x=>`${x.data}|${x.od}|${(x.przedmiot||'').trim().toLowerCase()}`;
+function linkifyNote(text){
+  return esc(text).replace(/(https?:\/\/[^\s<]+)/g,'<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g,'<br>');
+}
+function openNoteModal(key){
+  const item=rows.find(x=>noteKey(x)===key);
+  const current=notesMap[key]||'';
+  const subtitle=item?`<p class="lead"><b>${esc(item.przedmiot)}</b><br>${dateName(item.data)} · ${esc(item.od)}–${esc(item.do)}</p>`:'';
+  modal('Notatka do zajęć',`${subtitle}<form id="noteForm">
+    <label>Treść notatki<textarea id="noteInput" rows="4" placeholder="Np. kolokwium, przynieść kodeks, link do materiałów…">${esc(current)}</textarea></label>
+    <div class="noteActions">
+      <button type="submit" class="btn primary">Zapisz notatkę</button>
+      ${current?'<button type="button" class="btn outlined" id="delNote">Usuń</button>':''}
+    </div></form>`);
+  const inp=$('#noteInput');
+  setTimeout(()=>inp?.focus(),40);
+  $('#noteForm').onsubmit=e=>{
+    e.preventDefault();
+    const val=inp.value.trim();
+    if(val)notesMap[key]=val;else delete notesMap[key];
+    saveNotes();closeModal();render();
+    toast(val?'Zapisano notatkę':'Usunięto notatkę');
+  };
+  $('#delNote')?.addEventListener('click',()=>{
+    delete notesMap[key];saveNotes();closeModal();render();toast('Usunięto notatkę');
+  });
+}
+
+let lastDiff=null;
+const rowSig=x=>[x.data,x.od,x.do,x.przedmiot,x.sala||'',x.dydaktyk||'',x.status||'',x.typ||''].join('|');
+function computeDiff(oldRows,newRows){
+  const oldPool=oldRows.slice(),newPool=[];
+  for(const n of newRows){
+    const idx=oldPool.findIndex(o=>rowSig(o)===rowSig(n));
+    if(idx>=0)oldPool.splice(idx,1);else newPool.push(n);
+  }
+  const changed=[],added=[];
+  for(const n of newPool){
+    const idx=oldPool.findIndex(o=>o.data===n.data&&o.przedmiot===n.przedmiot);
+    if(idx>=0){
+      const o=oldPool.splice(idx,1)[0];
+      const mods=[];
+      if(o.od!==n.od||o.do!==n.do)mods.push(['Godzina',`${o.od}–${o.do}`,`${n.od}–${n.do}`]);
+      if((o.sala||'')!==(n.sala||''))mods.push(['Sala',o.sala||'brak',n.sala||'brak']);
+      if((o.dydaktyk||'')!==(n.dydaktyk||''))mods.push(['Prowadzący',o.dydaktyk||'brak',n.dydaktyk||'brak']);
+      if((o.status||'')!==(n.status||''))mods.push(['Status',o.status||'zwykłe',n.status||'zwykłe']);
+      if(mods.length)changed.push({old:o,now:n,mods});
+    }else added.push(n);
+  }
+  const removed=oldPool;
+  const total=changed.length+added.length+removed.length;
+  return total?{changed,added,removed,total,at:new Date().toISOString()}:null;
+}
+function showDiffModal(){
+  if(!lastDiff){toast('Brak nowych zmian do wyświetlenia.');return}
+  const {changed,added,removed}=lastDiff;
+  const part=(title,cls,html)=>html?`<div class="diffSection"><h3>${title}</h3>${html}</div>`:'';
+  const chHtml=changed.map(c=>`<div class="diffItem changed"><b>${esc(c.now.przedmiot)}</b><small>${dateName(c.now.data)} · ${esc(c.now.od)}–${esc(c.now.do)}</small><ul>${c.mods.map(([k,a,b])=>`<li>${k}: <s>${esc(a)}</s> → <b>${esc(b)}</b></li>`).join('')}</ul></div>`).join('');
+  const addHtml=added.map(x=>`<div class="diffItem added"><b>${esc(x.przedmiot)}</b><small>${dateName(x.data)} · ${esc(x.od)}–${esc(x.do)}${x.sala?' · '+esc(x.sala):''}</small></div>`).join('');
+  const remHtml=removed.map(x=>`<div class="diffItem removed"><b>${esc(x.przedmiot)}</b><small>${dateName(x.data)} · ${esc(x.od)}–${esc(x.do)}</small></div>`).join('');
+  modal('Zmiany w planie',`<p class="lead">Wykryte zmiany dla Twojej grupy po ostatniej aktualizacji planu:</p>
+    ${part(`Zmienione (${changed.length})`,'changed',chHtml)}
+    ${part(`Dodane (${added.length})`,'added',addHtml)}
+    ${part(`Usunięte (${removed.length})`,'removed',remHtml)}
+    <button type="button" class="btn primary" data-do="dismissDiff">Zrozumiałem</button>`);
+}
+
+function feedbackModal(){
+  modal('Zgłoś błąd lub pomysł',`<p class="lead">Masz sugestię lub zauważyłeś błąd w aplikacji? Wyślij krótką wiadomość — dane o wybranej grupie i urządzeniu dołączą się automatycznie.</p>
+    <form id="feedbackForm">
+      <label>Temat<select id="fbType">
+        <option value="Błąd w aplikacji">Błąd w aplikacji</option>
+        <option value="Błąd w planie zajęć">Błąd w planie zajęć</option>
+        <option value="Pomysł na funkcję">Pomysł na nową funkcję</option>
+        <option value="Inne">Inne</option>
+      </select></label>
+      <label>Wiadomość<textarea id="fbMsg" rows="4" required placeholder="Opisz krótko problem lub pomysł…"></textarea></label>
+      <label>Kontakt zwrotny (opcjonalnie)<input type="text" id="fbContact" placeholder="Twój e-mail lub imię, jeśli chcesz odpowiedź"></label>
+      <p id="fbStatus" class="hint" role="status"></p>
+      <button type="submit" class="btn primary" id="fbSend">Wyślij wiadomość</button>
+    </form>`);
+  $('#feedbackForm').onsubmit=async e=>{
+    e.preventDefault();
+    const msg=$('#fbMsg').value.trim();
+    if(!msg)return;
+    const status=$('#fbStatus'),sendBtn=$('#fbSend');
+    if(!WEB3FORMS_KEY||WEB3FORMS_KEY==='WKLEJ_TUTAJ_KLUCZ_WEB3FORMS'){
+      status.textContent='Formularz nie ma jeszcze wpisanego klucza Web3Forms (WEB3FORMS_KEY w app.js).';
+      return;
+    }
+    sendBtn.disabled=true;sendBtn.textContent='Wysyłanie…';status.textContent='';
+    try{
+      const platform=(isIOS()?'iOS':/android/i.test(navigator.userAgent)?'Android':'Desktop')+(isApp()?' (PWA)':' (Przeglądarka)');
+      const payload={
+        access_key:WEB3FORMS_KEY,
+        subject:`[Plan APol] ${$('#fbType').value}`,
+        from_name:$('#fbContact').value.trim()||'Student APol',
+        message:msg,
+        kierunek:profile?`${profile.name} (${sel?.profileId}) · ${sel?.grupa}${sel?.jezyk?' · '+sel.jezyk:''}`:'brak',
+        urzadzenie:platform,
+        wersja:APP_VERSION,
+        adres:location.href
+      };
+      const res=await fetch('https://api.web3forms.com/submit',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(payload)});
+      const data=await res.json();
+      if(!res.ok||!data.success)throw Error(data.message||'Błąd serwera');
+      closeModal();
+      toast('Dziękujemy! Wiadomość została wysłana.');
+    }catch{
+      sendBtn.disabled=false;sendBtn.textContent='Wyślij wiadomość';
+      status.textContent='Nie udało się wysłać wiadomości. Sprawdź połączenie z internetem i spróbuj ponownie.';
+    }
+  };
+}
+
+const PALETTES=[
+  {id:'green',name:'Zielony',dot:'#006552',light:'#07594b',dark:'#122423'},
+  {id:'blue',name:'Niebieski',dot:'#1d4ed8',light:'#1e40af',dark:'#0d1729'},
+  {id:'violet',name:'Fioletowy',dot:'#6d28d9',light:'#5b21b6',dark:'#191229'},
+  {id:'crimson',name:'Bordowy',dot:'#9f1239',light:'#881337',dark:'#241218'},
+  {id:'amber',name:'Bursztynowy',dot:'#b45309',light:'#92400e',dark:'#21180e'},
+  {id:'slate',name:'Grafitowy',dot:'#334155',light:'#1e293b',dark:'#141820'}
+];
+let currentAccent='green';
+function syncMetaColor(){
+  const p=PALETTES.find(x=>x.id===currentAccent)||PALETTES[0];
+  const dark=document.documentElement.dataset.mode==='dark';
+  $('meta[name=theme-color]').content=dark?p.dark:p.light;
+}
+function applyAccent(id){
+  const p=PALETTES.find(x=>x.id===id)||PALETTES[0];
+  currentAccent=p.id;
+  if(p.id==='green')delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent=p.id;
+  syncMetaColor();
+}
 function theme(dark){
   document.documentElement.dataset.mode=dark?'dark':'light';
   $('#theme').innerHTML=I(dark?'Sun':'Moon',20);
   $('#theme').title=dark?'Jasny motyw':'Ciemny motyw';
-  $('meta[name=theme-color]').content=dark?'#122423':'#07594b';
+  syncMetaColor();
+}
+function paletteModal(){
+  const dark=document.documentElement.dataset.mode==='dark';
+  modal('Wygląd i kolory',`<div class="paletteGroup"><h3>Tryb wyświetlania</h3><div class="themeModes">
+    <button type="button" class="btn" data-do="setMode" data-value="light" aria-pressed="${!dark}">${I('Sun',17)}<span>Jasny</span></button>
+    <button type="button" class="btn" data-do="setMode" data-value="dark" aria-pressed="${dark}">${I('Moon',17)}<span>Ciemny</span></button>
+  </div></div>
+  <div class="paletteGroup"><h3>Kolor motywu</h3><div class="swatches">${PALETTES.map(p=>`<button type="button" class="swatch" data-do="setAccent" data-value="${p.id}" aria-pressed="${p.id===currentAccent}"><i style="background:${p.dot}"></i><span>${p.name}</span></button>`).join('')}</div></div>
+  <button type="button" class="btn primary" data-do="close">Gotowe</button>`);
 }
 let toastId;
 function toast(message){
@@ -64,7 +327,9 @@ function statusLine(){
     return;
   }
   const notice=netError||!navigator.onLine?'Brak potwierdzenia z GitHub Pages.':'';
-  $('#notice').innerHTML=notice&&loaded?`<div class="warning">${I('Info')}<span>${notice} Widzisz ostatnią dostępną wersję.</span>${btn('refresh','RefreshCw','Odśwież')}</div>`:'';
+  const diffBar=lastDiff?`<div class="warning diffBar">${I('Info')}<span>Wykryto zmiany w planie (${lastDiff.total}).</span><div class="diffBarBtns"><button type="button" class="btn thin" data-do="showDiff">Zobacz</button><button type="button" class="ico thin" data-do="dismissDiff" aria-label="Ukryj">✕</button></div></div>`:'';
+  const netBar=notice&&loaded?`<div class="warning">${I('Info')}<span>${notice} Widzisz ostatnią dostępną wersję.</span>${btn('refresh','RefreshCw','Odśwież')}</div>`:'';
+  $('#notice').innerHTML=diffBar+netBar;
   $('#status').innerHTML=`${btn('refresh','RefreshCw','Pobierz najnowszy plan z serwera')}<span>${loaded?.snapshot?'Kopia początkowa':(netError?'Kopia na urządzeniu':'Sprawdzono stronę '+pretty(date))} · Zmiana planu ${pretty(loaded?.updatedAt)}</span>`;
 }
 function activeRows(){
@@ -147,15 +412,19 @@ function cards(items){
     const kind=(x.typ==='--'||!x.typ?'Zajęcia':x.typ.replace(/\s*-\s*KNO/i,''));
     const who=x.dydaktyk&&x.dydaktyk!=='brak nauczyciela'?x.dydaktyk:'';
     const place=online(x)?'Online':x.sala||'Sprawdź salę w WU';
+    const nk=noteKey(x),note=notesMap[nk]||'';
+    const noteIcon='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
     return `<article class="lesson ${type} ${isLive?'live':''}">
      <div class="time"><b>${esc(x.od)}</b><small>${esc(x.do)}</small></div>
      <div class="cardBody"><div class="labels"><span class="type">${esc(kind)}${online(x)?' · KNO':''}</span>
       ${x.status?'<span class="sub">'+esc(cap(x.status))+'</span>':''}
       ${x.verify?'<span class="sub">Sprawdź grupę w WU</span>':''}
-      ${isLive?'<span class="liveTag">W trakcie</span>':''}</div>
+      ${isLive?'<span class="liveTag">W trakcie</span>':''}
+      <button type="button" class="noteBtn ${note?'hasNote':''}" data-do="note" data-value="${esc(nk)}" aria-label="${note?'Edytuj notatkę':'Dodaj notatkę'}" title="${note?'Edytuj notatkę':'Dodaj notatkę'}">${noteIcon}</button></div>
       <h3>${esc(x.przedmiot)}</h3>
       <div class="details">${who?'<span>'+I('UserRound',15)+esc(who)+'</span>':''}<span>${I(online(x)?'Video':'MapPin',15)}${esc(place)}</span>${x.godziny?'<span>'+esc(x.godziny)+' godz. dyd.</span>':''}</div>
       ${sel.grupa==='Wszystkie'||(!sel.jezyk&&x.languages)||x.verify||seminarRow(x)?'<small>'+esc(x.grupa)+'</small>':''}
+      ${note?`<div class="noteBox" data-do="note" data-value="${esc(nk)}">${linkifyNote(note)}</div>`:''}
       ${isLive?`<div class="progress" data-index="${rows.indexOf(x)}"><progress max="100"></progress><small></small></div>`:''}</div>
     </article>`;
   }).join('');
@@ -258,6 +527,11 @@ function installContent(){
     <button class="btn primary" id="native" data-do="native" ${promptEvent&&!isApp()?'':'hidden'}>${I('Download')} Zainstaluj teraz</button>
     <p role="status" id="installMessage"></p>
     ${guides.sort((a,b)=>Number(b[0]===platform)-Number(a[0]===platform)).map(([p,icon,name,steps])=>`<details class="guide" ${p===platform?'open':''}><summary>${I(icon,20)} ${name}${I('ChevronDown')}</summary><ol>${steps.map(s=>'<li>'+s+'</li>').join('')}</ol></details>`).join('')}
+    <details class="guide"><summary>${I('Info',20)} Nie zapamiętuje grupy lub motywu? (iPhone / Safari)${I('ChevronDown')}</summary><ol>
+      <li>Otwórz stronę bezpośrednio w <b>Safari</b> (nie w oknie WhatsAppa ani Messengera) w zwykłej karcie — nie w <b>trybie prywatnym</b>.</li>
+      <li>Dodaj stronę do ekranu początkowego i dopiero po otwarciu jej <b>z nowej ikony na pulpicie</b> wybierz swój rok, grupę oraz motyw (Safari i ikona na pulpicie mają na iOS oddzielną pamięć).</li>
+      <li>Jeśli ustawienia nadal znikają, wejdź w <b>Ustawienia → Aplikacje → Safari → Zaawansowane</b> i wyłącz opcję <b>Blokuj wszystkie cookie</b> (na iPhonie blokuje ona również zapis ustawień stron).</li>
+    </ol></details>
     <p class="hint">Możliwość instalacji zależy od przeglądarki. Po powrocie do sieci aplikacja pobierze aktualny plan. Czas zmiany dotyczy zajęć. W razie wątpliwości sprawdź plan w Wirtualnej Uczelni.</p>
     <a class="btn outlined" href="./Plan_APol_student.pdf" target="_blank" rel="noopener">Instrukcja dla studentów (PDF)</a>`;
 }
@@ -291,8 +565,8 @@ function sortedOptions(list,selected){
   return opts(active.length?active:other,selected);
 }
 function profileModal(){
-const activeModes=unique(profiles.filter(hasPlan).map(modeOf));
-const modes=(activeModes.length?activeModes:unique(profiles.map(modeOf))).sort((a,b)=>a.localeCompare(b,'pl'));
+  const activeModes=unique(profiles.filter(hasPlan).map(modeOf));
+  const modes=(activeModes.length?activeModes:unique(profiles.map(modeOf))).sort((a,b)=>a.localeCompare(b,'pl'));
   modal('Twój plan',`<form id="selection">
     <div class="studyType"><label>Tryb studiów<select id="studyMode">${opts(modes.map(m=>[m,m]),modeOf(profile))}</select></label>
     <label>Poziom studiów<select id="level"></select></label></div>
@@ -391,7 +665,7 @@ function render(){
   if(profile&&!hasPlan(profile)){
     main.innerHTML=`<section class="box empty noPlan"><h2>Brak zajęć w pobranym okresie</h2>
       <p>${esc(profile.name)} · ${esc(profile.year)}<br>${esc(profile.faculty||'')}</p>
-      <p>od początku bieżącego semestru do 210 dni naprzód. Inne daty możesz sprawdzić w Wirtualnej Uczelni.</p>
+      <p>Aplikacja pobiera plan od początku bieżącego semestru do 210 dni naprzód. Inne daty możesz sprawdzić w Wirtualnej Uczelni.</p>
       <a class="link" href="${sourceURL}" target="_blank" rel="noopener">Otwórz harmonogram APol ↗</a>
       ${btn('profile','CalendarDays','Zmień rocznik','btn primary','Wybierz inny rocznik')}</section>`;
     return;
@@ -452,6 +726,9 @@ function act(name,v){
     case 'monthNext':moveMonth(1);break;
     case 'showCal':modal('Wybierz dzień',calendar());break;
     case 'theme':{const dark=document.documentElement.dataset.mode!=='dark';theme(dark);store.set('apol_v2_dark',dark?1:0);break}
+    case 'palette':paletteModal();break;
+    case 'setMode':{const dark=v==='dark';theme(dark);store.set('apol_v2_dark',dark?1:0);paletteModal();break}
+    case 'setAccent':{applyAccent(v);store.set('apol_v2_accent',currentAccent);paletteModal();break}
     case 'profile':profileModal();break;
     case 'install':if(tab==='instalacja')window.scrollTo(0,0);else modal('Zainstaluj Plan APol',installContent());break;
     case 'native':install();break;
@@ -465,10 +742,14 @@ function act(name,v){
     case 'print':document.body.classList.add('printTrip');window.print();break;
     case 'ics':downloadICS();closeModal();break;
     case 'refresh':if(!profile)boot(true);else reload(true);break;
+    case 'note':openNoteModal(v);break;
+    case 'showDiff':showDiffModal();break;
+    case 'dismissDiff':lastDiff=null;closeModal();statusLine();break;
+    case 'feedback':feedbackModal();break;
     case 'close':closeModal();break;
   }
 }
-document.addEventListener('click',e=>{const el=e.target.closest('[data-do]');if(el)act(el.dataset.do,el.dataset.value)});
+document.addEventListener('click',e=>{if(e.target.closest('.noteBox a'))return;const el=e.target.closest('[data-do]');if(el)act(el.dataset.do,el.dataset.value)});
 document.addEventListener('input',e=>{if(e.target.type==='search'){query=e.target.value;$('#results').innerHTML=searchResults();tick()}});
 window.addEventListener('hashchange',()=>{query='';closeModal();navigation();render();window.scrollTo(0,0)});
 $('#nav').addEventListener('click',e=>{if(e.target.closest('a')?.hash==='#plan'&&tab==='search'){tab='plan';query='';render()}});
@@ -498,7 +779,7 @@ function switchProfile(next){
   store.set('apol_v2_sel',sel);
   loaded=hasPlan(profile)?store.get(keyCache(sel.profileId)):null;
   if(!Array.isArray(loaded?.zajecia))loaded=null;
-  lastSync=null;lastDownload=null;loading=true;netError=false;
+  lastDiff=null;lastSync=null;lastDownload=null;loading=true;netError=false;
   recalc(true);render();reload(false);
 }
 function stateMismatch(report){
@@ -542,11 +823,17 @@ async function reload(manual=false){
     if(!netError)lastDownload=new Date().toISOString();
     if(update){
       const changed=loaded&&loaded.updatedAt!==fresh.updatedAt;
+      const prevRows=changed?rows.slice():null;
       loaded=fresh;
       store.set(keyCache(pid),loaded);
       if(sel.seminar&&!loaded.zajecia.some(x=>x.grupa===sel.seminar))sel.seminar='';
-      recalc(false);render();
-      if(changed&&!netError)toast('Plan został zaktualizowany.');
+      recalc(false);
+      if(prevRows){
+        const diff=computeDiff(prevRows,rows);
+        if(diff)lastDiff=diff;
+      }
+      render();
+      if(changed&&!netError)toast(lastDiff?`Plan zaktualizowany (${lastDiff.total} zmian)`:'Plan został zaktualizowany.');
     }else statusLine();
     if(manual)toast(fresh.snapshot?'Trwa oczekiwanie na pierwszą synchronizację.':netError?'Wyświetlono kopię planu.':'Pobrano plan z serwera.');
   }catch{
@@ -557,6 +844,13 @@ async function reload(manual=false){
 }
 async function boot(manual=false){
   loading=true;lastAttempt=Date.now();
+  await restoreNotesFromCache();
+  if(store.get('apol_v2_sel')===null||store.get('apol_v2_dark')===null||store.get('apol_v2_accent')===null){
+    if(await restorePrefsFromCache()){
+      applyAccent(store.get('apol_v2_accent')||'green');
+      theme(!!store.get('apol_v2_dark'));
+    }
+  }
   const list=await json('data/profiles.json',manual).catch(()=>null);
   waiting=Array.isArray(list)&&!list.length;
   if(Array.isArray(list)&&list.length){
@@ -577,7 +871,10 @@ function resume(){
   if(Date.now()-lastAttempt>=REFRESH_MS||netError)reload();
 }
 document.querySelectorAll('[data-icon]').forEach(x=>x.innerHTML=I(x.dataset.icon,x.classList.contains('logo')?26:18));
-theme(!!store.get('apol_v2_dark'));navigation();refreshInstall();
+$('#theme')?.insertAdjacentHTML('beforebegin','<button type="button" id="palette" class="ico" data-do="palette" aria-label="Wybierz kolor motywu" title="Kolor motywu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg></button>');
+loadNotesSync();
+$('footer')?.insertAdjacentHTML('beforeend','<button type="button" class="link feedbackBtn" data-do="feedback">Zgłoś błąd lub pomysł</button>');
+applyAccent(store.get('apol_v2_accent')||'green');theme(!!store.get('apol_v2_dark'));navigation();refreshInstall();
 if('serviceWorker' in navigator&&location.protocol!=='file:'){
   navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>toast('Tryb offline jest niedostępny.'));
 }
